@@ -1379,10 +1379,10 @@ class LPExecutor(ExecutorBase):
         # the wallet's LP of the pool (see the section comment). What it leaves of this position's
         # LP stays in the wallet and is reported as lp_token_residue.
         exact = self._amm_lp_exact
-        if exact and exact_json_number(state.lp_token_amount) is None:
+        if exact and exact_json_number(lp) is None:
             exact = False
             self.logger().warning(
-                f"This position's {state.lp_token_amount} LP cannot be sent to Gateway as an exact number (more "
+                f"This position's {lp} LP cannot be sent to Gateway as an exact number (more "
                 f"than 2^53-1, or more than 15 significant digits): removing it by percentage instead."
             )
         percentage = (lp * Decimal("100") / held).quantize(AMM_PERCENT_QUANTUM, rounding=ROUND_DOWN)
@@ -1408,7 +1408,7 @@ class LPExecutor(ExecutorBase):
                 max_retries=0,
                 pool_address=pool_address,
                 slippage_pct=float(self._slippage_pct),
-                lp_token_amount=state.lp_token_amount if exact else None,
+                lp_token_amount=lp if exact else None,
             )
         except Exception as e:
             self._handle_close_failure(e)
@@ -1437,7 +1437,7 @@ class LPExecutor(ExecutorBase):
         removed = pending.get("lp")
         if removed is None and exact:
             # Gateway returns exactly the LP it is given, or refuses the remove.
-            removed = state.lp_token_amount
+            removed = lp
         if removed is None and after_read:
             removed = held - self._held_lp(after)
         if removed is None or removed <= 0:
@@ -1455,7 +1455,7 @@ class LPExecutor(ExecutorBase):
         state.quote_amount = pending.get("quote", share[1])
         self._amm_close_estimated = "base" not in pending or "quote" not in pending
         state.base_fee = state.quote_fee = Decimal("0")
-        state.lp_token_residue = (state.lp_token_amount if exact else lp) - removed
+        state.lp_token_residue = lp - removed
         if state.lp_token_residue > 0:
             self.logger().warning(
                 f"{state.lp_token_residue} of this position's LP stays in the wallet: the remove took less than "

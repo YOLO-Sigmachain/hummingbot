@@ -963,6 +963,22 @@ class TestAMMOutcomeUnknown(AMMPoolShareTestBase):
         self.assertEqual(SIGNATURE, marker["open_tx_hash"])
         self.connector._trigger_add_liquidity_event.assert_not_called()
 
+    async def test_an_exact_remove_takes_what_is_left_when_some_of_the_lp_left_the_wallet(self):
+        self.gateway_states_amounts = True
+        executor = self.an_executor(upper_limit_price=None)
+        await self.open(executor)
+        self.assertEqual(Decimal("10"), executor.lp_position_state.lp_token_amount)
+
+        self.pool.redeem(Decimal("4"))  # the user takes 4 of the 10 LP out by hand
+        executor.early_stop(keep_position=True)
+        await executor.control_task()
+
+        state = executor.lp_position_state
+        self.assertEqual(LPExecutorStates.COMPLETE, state.state)
+        self.assertEqual(Decimal("6"), self.connector._amm_remove_liquidity.call_args.kwargs["lp_token_amount"])
+        self.assertEqual(Decimal("0"), state.lp_token_residue)
+        self.assertEqual(Decimal("0"), self.pool.wallet_lp)
+
     async def test_the_marker_of_an_unknown_add_carries_what_its_recovery_needs(self):
         self.pool = FakePool(wallet_lp=Decimal("50"))  # LP of this pool already in the wallet
         self.add_failure = f"Transaction {SIGNATURE} still unresolved after 720s of polling [code: TX_UNRESOLVED]"
