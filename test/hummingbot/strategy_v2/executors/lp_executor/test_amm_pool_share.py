@@ -921,6 +921,24 @@ class TestAMMOutcomeUnknown(AMMPoolShareTestBase):
         self.connector._get_gateway_instance.return_value.get_transaction_status.assert_awaited_with(
             "ergo", "mainnet", SIGNATURE, fail_silently=True)
 
+    async def test_an_unknown_add_is_booked_from_its_pending_data_after_the_connector_forgot_its_order(self):
+        executor = self.an_unresolved_add_on_120s_blocks()
+        await self.open(executor)
+        # the connector keeps a failed order for ClientOrderTracker.CACHED_ORDER_TTL only
+        self.connector.get_order.side_effect = lambda order_id: None
+        await self.next_refresh(executor)
+        self.assertEqual("10", executor.get_custom_info()["stated_lp_token_amount"])
+
+        self.pool.deposit(Decimal("10"), Decimal("20"))  # it confirms
+        self.tx_status = {"txStatus": 1}
+        await self.next_refresh(executor)
+
+        state = executor.lp_position_state
+        self.assertEqual(Decimal("9.5"), state.initial_base_amount)
+        self.assertEqual(Decimal("19"), state.initial_quote_amount)
+        self.assertEqual(Decimal("0.0011"), state.tx_fee)
+        self.assertTrue(executor.get_custom_info()["lp_token_amount_exact"])
+
     async def test_an_unknown_add_whose_transaction_failed_is_not_booked(self):
         executor = self.an_unresolved_add_on_120s_blocks()
         await self.open(executor)
@@ -1326,7 +1344,7 @@ class TestAMMForcedStop(AMMPoolShareTestBase):
 
         async def add_still_polled(**kwargs):
             # Gateway answered PENDING: the connector keeps the transaction with the order and polls it.
-            self.pending[kwargs["order_id"]] = (TX_ADD, {})
+            self.pending[kwargs["order_id"]] = (TX_ADD, {"lpTokenAmountAdded": "10"})
             polled.set()
             await release.wait()
             return await self._add(**kwargs)
@@ -1342,6 +1360,7 @@ class TestAMMForcedStop(AMMPoolShareTestBase):
         self.assertTrue(marker["lp_unclosed_position"])
         self.assertEqual(POOL, marker["pool_address"])
         self.assertEqual("unmeasured", marker["lp_token_amount"])
+        self.assertEqual("10", marker["stated_lp_token_amount"])
         self.assertEqual(TX_ADD, marker["open_tx_hash"])
         self.assertEqual("forced_stop_in_flight", marker["hold_reason"])
         info = executor.get_custom_info()

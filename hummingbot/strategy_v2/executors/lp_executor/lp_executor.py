@@ -991,8 +991,11 @@ class LPExecutor(ExecutorBase):
             record["open_order_id"] = order_id
             connector = self.connectors.get(self.config.connector_name)
             signature = state.open_tx_hash
-            stated = (self._amm_pending_amounts(connector, order_id, signature, "add").get("lp")
-                      if connector is not None and order_id and signature else None)
+            if self._amm_unbooked_open is not None:
+                stated = unbooked["stated"].get("lp")
+            else:  # the add is still awaited: the connector has its order
+                stated = (self._amm_pending_amounts(connector, order_id, signature, "add").get("lp")
+                          if connector is not None and order_id and signature else None)
             record["stated_lp_token_amount"] = str(stated) if stated is not None else None
             if signature is None and self._amm_open_outcome_unknown is not None:
                 record["open_tx_note"] = (
@@ -1097,7 +1100,9 @@ class LPExecutor(ExecutorBase):
             )
         self.lp_position_state.active_open_order = None
         self.lp_position_state.open_tx_hash = signature
-        self._amm_unbooked_open = {"kind": kind, "order_id": order_id, "signature": signature,
+        # Read now: the connector forgets a failed order after a short time, long before a late add confirms.
+        stated = self._amm_pending_amounts(connector, order_id, signature, "add") if signature else {}
+        self._amm_unbooked_open = {"kind": kind, "order_id": order_id, "signature": signature, "stated": stated,
                                    "reads_left": self.AMM_OPEN_REREADS, "follow_until": follow_until}
         await self._amm_book_or_wait(connector)
 
@@ -1185,8 +1190,7 @@ class LPExecutor(ExecutorBase):
         pool_address = self.config.pool_address
         state = self.lp_position_state
         confirmed = unbooked["kind"] == "unmeasured"
-        pending = (self._amm_pending_amounts(connector, unbooked["order_id"], unbooked["signature"], "add")
-                   if confirmed else {})
+        pending = unbooked["stated"] if confirmed else {}
         after, after_read = None, True
         try:
             after = await self._read_amm_holding(connector)
